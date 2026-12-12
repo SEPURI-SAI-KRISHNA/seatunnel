@@ -1,0 +1,55 @@
+name: "#13775 Doris Flink upgrade check"
+
+# Restores a SeaTunnel 3.1.0 Flink savepoint that holds pre-committed Doris transactions with the
+# build of apache/seatunnel PR #13775, and checks the rows and the final state of each transaction.
+on:
+  push:
+    branches:
+      - check-13775-doris-upgrade
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  doris-flink-upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Check out the check files
+        uses: actions/checkout@v4
+        with:
+          path: checkbranch
+
+      - name: Check out PR #13775
+        uses: actions/checkout@v4
+        with:
+          repository: SEPURI-SAI-KRISHNA/seatunnel
+          ref: 2daa8debe80594cabf562aa83be8487a3df31b41
+          path: seatunnel
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '11'
+          cache: maven
+          cache-dependency-path: seatunnel/**/pom.xml
+
+      - name: Free disk space
+        run: bash seatunnel/tools/github/free_disk_space.sh
+
+      - name: Build
+        run: |
+          ln -s "$GITHUB_WORKSPACE/checkbranch/check" "$GITHUB_WORKSPACE/check"
+          bash check/build.sh
+
+      - name: Run
+        run: bash check/run.sh
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: doris-upgrade-logs
+          path: work/logs/
+          if-no-files-found: ignore
