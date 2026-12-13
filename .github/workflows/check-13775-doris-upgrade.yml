@@ -1,7 +1,7 @@
 name: "#13775 Doris Flink upgrade check"
 
 # Restores a SeaTunnel 3.1.0 Flink savepoint that holds pre-committed Doris transactions with the
-# build of apache/seatunnel PR #13775, and checks the rows and the final state of each transaction.
+# build of apache/seatunnel PR #13775 plus the main code of the #13994 fix, and checks the rows and the final state of each transaction.
 on:
   push:
     branches:
@@ -27,6 +27,11 @@ jobs:
           repository: SEPURI-SAI-KRISHNA/seatunnel
           ref: 2daa8debe80594cabf562aa83be8487a3df31b41
           path: seatunnel
+
+      - name: Apply the main code of the fix for apache/seatunnel#13994
+        run: |
+          git -C seatunnel apply --verbose "$GITHUB_WORKSPACE/checkbranch/check/fix-13994.patch"
+          git -C seatunnel status --short
 
       - uses: actions/setup-java@v4
         with:

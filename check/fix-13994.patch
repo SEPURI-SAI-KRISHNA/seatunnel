@@ -1,0 +1,186 @@
+diff --git a/seatunnel-core/seatunnel-flink-starter/seatunnel-flink-13-starter/src/main/java/org/apache/seatunnel/core/starter/flink/execution/SinkExecuteProcessor.java b/seatunnel-core/seatunnel-flink-starter/seatunnel-flink-13-starter/src/main/java/org/apache/seatunnel/core/starter/flink/execution/SinkExecuteProcessor.java
+index 3f01ab300b..b2e54ad432 100644
+--- a/seatunnel-core/seatunnel-flink-starter/seatunnel-flink-13-starter/src/main/java/org/apache/seatunnel/core/starter/flink/execution/SinkExecuteProcessor.java
++++ b/seatunnel-core/seatunnel-flink-starter/seatunnel-flink-13-starter/src/main/java/org/apache/seatunnel/core/starter/flink/execution/SinkExecuteProcessor.java
+@@ -232,6 +232,9 @@ public class SinkExecuteProcessor
+                             SchemaEvolutionStreamUtils.routeSchemaChanges(
+                                             ds, parallelism, stream.getCatalogTables())
+                                     .forward();
++                } else if (SchemaEvolutionRouting.keepsLegacySchemaHandler(
++                        isStreaming, stream, sink)) {
++                    ds = SchemaEvolutionStreamUtils.keepLegacySchemaHandler(ds, parallelism);
+                 }
+ 
+                 DataStreamSink<SeaTunnelRow> dataStreamSink =
+diff --git a/seatunnel-core/seatunnel-flink-starter/seatunnel-flink-20-starter/src/main/java/org/apache/seatunnel/core/starter/flink/execution/SinkExecuteProcessor.java b/seatunnel-core/seatunnel-flink-starter/seatunnel-flink-20-starter/src/main/java/org/apache/seatunnel/core/starter/flink/execution/SinkExecuteProcessor.java
+index 7f145483b8..77c45fcd9f 100644
+--- a/seatunnel-core/seatunnel-flink-starter/seatunnel-flink-20-starter/src/main/java/org/apache/seatunnel/core/starter/flink/execution/SinkExecuteProcessor.java
++++ b/seatunnel-core/seatunnel-flink-starter/seatunnel-flink-20-starter/src/main/java/org/apache/seatunnel/core/starter/flink/execution/SinkExecuteProcessor.java
+@@ -69,6 +69,8 @@ public class SinkExecuteProcessor extends AbstractSinkExecuteProcessor {
+                     SchemaEvolutionStreamUtils.routeSchemaChanges(
+                                     ds, parallelism, stream.getCatalogTables())
+                             .forward();
++        } else if (SchemaEvolutionRouting.keepsLegacySchemaHandler(isStreaming, stream, sink)) {
++            ds = SchemaEvolutionStreamUtils.keepLegacySchemaHandler(ds, parallelism);
+         }
+         return ds.sinkTo(
+                         new FlinkSink<>(
+diff --git a/seatunnel-core/seatunnel-flink-starter/seatunnel-flink-starter-common/src/main/java/org/apache/seatunnel/core/starter/flink/execution/SchemaEvolutionRouting.java b/seatunnel-core/seatunnel-flink-starter/seatunnel-flink-starter-common/src/main/java/org/apache/seatunnel/core/starter/flink/execution/SchemaEvolutionRouting.java
+index b518b4c658..924e6335d7 100644
+--- a/seatunnel-core/seatunnel-flink-starter/seatunnel-flink-starter-common/src/main/java/org/apache/seatunnel/core/starter/flink/execution/SchemaEvolutionRouting.java
++++ b/seatunnel-core/seatunnel-flink-starter/seatunnel-flink-starter-common/src/main/java/org/apache/seatunnel/core/starter/flink/execution/SchemaEvolutionRouting.java
+@@ -30,4 +30,16 @@ final class SchemaEvolutionRouting {
+                 && stream.isSchemaEvolutionEnabled()
+                 && sink instanceof SupportSchemaEvolutionSink;
+     }
++
++    /**
++     * SeaTunnel 3.1.0 put a schema handler before every streaming sink that supports schema
++     * evolution, also when schema evolution was off. Such a stream keeps an operator in that place,
++     * so that a 3.1.0 savepoint can still be restored.
++     */
++    static boolean keepsLegacySchemaHandler(
++            boolean isStreaming, DataStreamTableInfo stream, SeaTunnelSink sink) {
++        return isStreaming
++                && !stream.isSchemaEvolutionEnabled()
++                && sink instanceof SupportSchemaEvolutionSink;
++    }
+ }
+diff --git a/seatunnel-core/seatunnel-flink-starter/seatunnel-flink-starter-common/src/main/java/org/apache/seatunnel/core/starter/flink/execution/SinkExecuteProcessor.java b/seatunnel-core/seatunnel-flink-starter/seatunnel-flink-starter-common/src/main/java/org/apache/seatunnel/core/starter/flink/execution/SinkExecuteProcessor.java
+index de60e4233e..bef9c6f9b8 100644
+--- a/seatunnel-core/seatunnel-flink-starter/seatunnel-flink-starter-common/src/main/java/org/apache/seatunnel/core/starter/flink/execution/SinkExecuteProcessor.java
++++ b/seatunnel-core/seatunnel-flink-starter/seatunnel-flink-starter-common/src/main/java/org/apache/seatunnel/core/starter/flink/execution/SinkExecuteProcessor.java
+@@ -70,6 +70,8 @@ public class SinkExecuteProcessor extends AbstractSinkExecuteProcessor {
+                     SchemaEvolutionStreamUtils.routeSchemaChanges(
+                                     ds, parallelism, stream.getCatalogTables())
+                             .forward();
++        } else if (SchemaEvolutionRouting.keepsLegacySchemaHandler(isStreaming, stream, sink)) {
++            ds = SchemaEvolutionStreamUtils.keepLegacySchemaHandler(ds, parallelism);
+         }
+         return ds.sinkTo(
+                         RecoveryAwareSink.wrap(
+diff --git a/seatunnel-translation/seatunnel-translation-flink/seatunnel-translation-flink-common/src/main/java/org/apache/seatunnel/translation/flink/schema/BroadcastSchemaSinkOperator.java b/seatunnel-translation/seatunnel-translation-flink/seatunnel-translation-flink-common/src/main/java/org/apache/seatunnel/translation/flink/schema/BroadcastSchemaSinkOperator.java
+index 80fd3618f9..e6de748285 100644
+--- a/seatunnel-translation/seatunnel-translation-flink/seatunnel-translation-flink-common/src/main/java/org/apache/seatunnel/translation/flink/schema/BroadcastSchemaSinkOperator.java
++++ b/seatunnel-translation/seatunnel-translation-flink/seatunnel-translation-flink-common/src/main/java/org/apache/seatunnel/translation/flink/schema/BroadcastSchemaSinkOperator.java
+@@ -17,6 +17,7 @@
+ package org.apache.seatunnel.translation.flink.schema;
+ 
+ import org.apache.seatunnel.api.table.catalog.CatalogTable;
++import org.apache.seatunnel.api.table.catalog.TableIdentifier;
+ import org.apache.seatunnel.api.table.schema.event.RestoreTableSchemaEvent;
+ import org.apache.seatunnel.api.table.schema.event.SchemaChangeEvent;
+ import org.apache.seatunnel.api.table.type.SeaTunnelRow;
+@@ -60,6 +61,26 @@ public class BroadcastSchemaSinkOperator extends AbstractStreamOperator<SeaTunne
+         }
+     }
+ 
++    /**
++     * List state entry of the operator in SeaTunnel 3.1.0, stored under "last-processed-epochs".
++     * Flink loads this class when it restores a 3.1.0 savepoint, so its name and fields must not
++     * change. See {@link LegacySchemaHandlerOperator}.
++     */
++    @Getter
++    @Setter
++    public static class TableEpochEntry implements Serializable {
++        private static final long serialVersionUID = 1L;
++        private TableIdentifier tableId = null;
++        private long epoch = 0L;
++
++        public TableEpochEntry() {}
++
++        public TableEpochEntry(TableIdentifier tableId, long epoch) {
++            this.tableId = tableId;
++            this.epoch = epoch;
++        }
++    }
++
+     @Getter
+     @Setter
+     public static class TableState implements Serializable {
+diff --git a/seatunnel-translation/seatunnel-translation-flink/seatunnel-translation-flink-common/src/main/java/org/apache/seatunnel/translation/flink/schema/SchemaEvolutionStreamUtils.java b/seatunnel-translation/seatunnel-translation-flink/seatunnel-translation-flink-common/src/main/java/org/apache/seatunnel/translation/flink/schema/SchemaEvolutionStreamUtils.java
+index 0e0b833aa0..eb20afa9b6 100644
+--- a/seatunnel-translation/seatunnel-translation-flink/seatunnel-translation-flink-common/src/main/java/org/apache/seatunnel/translation/flink/schema/SchemaEvolutionStreamUtils.java
++++ b/seatunnel-translation/seatunnel-translation-flink/seatunnel-translation-flink-common/src/main/java/org/apache/seatunnel/translation/flink/schema/SchemaEvolutionStreamUtils.java
+@@ -35,6 +35,9 @@ import java.util.Set;
+ /** Builds the Flink data-plane routing used for schema change control records. */
+ public final class SchemaEvolutionStreamUtils {
+ 
++    /** Operator name used by SeaTunnel 3.1.0. */
++    static final String LEGACY_SCHEMA_HANDLER = "BroadcastSchemaHandler";
++
+     private SchemaEvolutionStreamUtils() {}
+ 
+     /** Routes table data and schema progress through the same keyed channel. */
+@@ -53,6 +56,21 @@ public final class SchemaEvolutionStreamUtils {
+                 .setParallelism(sinkParallelism);
+     }
+ 
++    /**
++     * Adds the pass-through operator that keeps the operator ids of SeaTunnel 3.1.0 for a stream
++     * that does not use schema evolution. It must be added exactly where 3.1.0 added its schema
++     * handler: right before the sink, with the sink parallelism and the default chaining.
++     */
++    public static SingleOutputStreamOperator<SeaTunnelRow> keepLegacySchemaHandler(
++            DataStream<SeaTunnelRow> input, int sinkParallelism) {
++        return input.transform(
++                        LEGACY_SCHEMA_HANDLER,
++                        TypeInformation.of(SeaTunnelRow.class),
++                        new LegacySchemaHandlerOperator())
++                .name(LEGACY_SCHEMA_HANDLER)
++                .setParallelism(sinkParallelism);
++    }
++
+     static final class SchemaTableRouter implements FlatMapFunction<SeaTunnelRow, SeaTunnelRow> {
+         private static final long serialVersionUID = 1L;
+         private final Set<String> tableIds = new LinkedHashSet<>();
+diff --git a/seatunnel-translation/seatunnel-translation-flink/seatunnel-translation-flink-common/src/main/java/org/apache/seatunnel/translation/flink/schema/LegacySchemaHandlerOperator.java b/seatunnel-translation/seatunnel-translation-flink/seatunnel-translation-flink-common/src/main/java/org/apache/seatunnel/translation/flink/schema/LegacySchemaHandlerOperator.java
+new file mode 100644
+index 0000000000..d4280bc509
+--- /dev/null
++++ b/seatunnel-translation/seatunnel-translation-flink/seatunnel-translation-flink-common/src/main/java/org/apache/seatunnel/translation/flink/schema/LegacySchemaHandlerOperator.java
+@@ -0,0 +1,44 @@
++/*
++ * Licensed to the Apache Software Foundation (ASF) under one or more
++ * contributor license agreements.  See the NOTICE file distributed with
++ * this work for additional information regarding copyright ownership.
++ * The ASF licenses this file to You under the Apache License, Version 2.0
++ * (the "License"); you may not use this file except in compliance with
++ * the License.  You may obtain a copy of the License at
++ *
++ *    http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package org.apache.seatunnel.translation.flink.schema;
++
++import org.apache.seatunnel.api.table.type.SeaTunnelRow;
++
++import org.apache.flink.streaming.api.operators.AbstractStreamOperator;
++import org.apache.flink.streaming.api.operators.OneInputStreamOperator;
++import org.apache.flink.streaming.runtime.streamrecord.StreamRecord;
++
++/**
++ * Forwards every row unchanged. It stands where SeaTunnel 3.1.0 put its schema handler before a
++ * sink that supports schema evolution, in streaming jobs that do not enable schema evolution.
++ *
++ * <p>Flink derives the id of an operator without a uid from its place in the graph. Without an
++ * operator here, the source, writer and committer get other ids than in 3.1.0, and a 3.1.0
++ * savepoint cannot be restored. The state of the 3.1.0 handler is restored into this operator and
++ * kept as it is, which needs {@link BroadcastSchemaSinkOperator.TableEpochEntry}.
++ */
++public class LegacySchemaHandlerOperator extends AbstractStreamOperator<SeaTunnelRow>
++        implements OneInputStreamOperator<SeaTunnelRow, SeaTunnelRow> {
++
++    private static final long serialVersionUID = 1L;
++
++    @Override
++    public void processElement(StreamRecord<SeaTunnelRow> element) {
++        output.collect(element);
++    }
++}

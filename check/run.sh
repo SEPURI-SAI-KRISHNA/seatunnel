@@ -9,7 +9,7 @@ M=$W/seatunnel-e2e/seatunnel-connector-v2-e2e/connector-kafka-e2e
 CP="$R/out:$(cat "$M/target/it-cp.txt")"
 fail=0
 {
-  echo "## #13775 Doris upgrade check"
+  echo "## #13775 Doris upgrade check (with the #13994 fix applied)"
   echo "PR commit \`$(git -C "$W" rev-parse HEAD)\`, 3.1.0 release savepoint restored with the PR build"
   echo
 } >> "$GITHUB_STEP_SUMMARY"
