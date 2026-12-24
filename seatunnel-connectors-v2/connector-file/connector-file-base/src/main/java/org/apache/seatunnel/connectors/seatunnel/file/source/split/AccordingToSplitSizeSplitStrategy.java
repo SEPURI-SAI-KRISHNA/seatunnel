@@ -25,6 +25,8 @@ import org.apache.hadoop.fs.FSDataInputStream;
 import org.apache.hadoop.ipc.RemoteException;
 import org.apache.hadoop.security.AccessControlException;
 
+import lombok.extern.slf4j.Slf4j;
+
 import java.io.Closeable;
 import java.io.FileNotFoundException;
 import java.io.IOException;
@@ -47,9 +49,11 @@ import java.util.List;
  * <p>To avoid scanning the whole file for large files, this strategy uses {@link FSDataInputStream}
  * seek to locate the next delimiter around each split boundary.
  */
+@Slf4j
 public class AccordingToSplitSizeSplitStrategy implements FileSplitStrategy, Closeable {
 
     private static final int BUFFER_SIZE = 64 * 1024;
+    private static final long HEADER_END_NOT_FOUND = -1L;
 
     private final HadoopFileSystemProxy hadoopFileSystemProxy;
     private final long skipHeaderRowNumber;
@@ -96,6 +100,14 @@ public class AccordingToSplitSizeSplitStrategy implements FileSplitStrategy, Clo
             long currentStart = 0;
             if (skipHeaderRowNumber > 0) {
                 currentStart = skipLinesUsingBuffer(input, skipHeaderRowNumber);
+                if (currentStart == HEADER_END_NOT_FOUND) {
+                    log.warn(
+                            "The first {} line(s) of file [{}] do not end with the configured row delimiter in the configured encoding. The file is read as one split.",
+                            skipHeaderRowNumber,
+                            normalizedPath);
+                    splits.add(new FileSourceSplit(tableId, normalizedPath));
+                    return splits;
+                }
             }
             while (currentStart < fileSize) {
                 long tentativeEnd = currentStart + splitSize;
@@ -184,6 +196,12 @@ public class AccordingToSplitSizeSplitStrategy implements FileSplitStrategy, Clo
         return e;
     }
 
+    /**
+     * Finds the end of the header.
+     *
+     * @return the position after {@code skipLines} row delimiters, or {@link #HEADER_END_NOT_FOUND}
+     *     when the file has fewer of them, for example a UTF-16 file or a file with other line ends
+     */
     private long skipLinesUsingBuffer(FSDataInputStream input, long skipLines) throws IOException {
         input.seek(0);
         byte[] buffer = new byte[BUFFER_SIZE];
@@ -208,7 +226,7 @@ public class AccordingToSplitSizeSplitStrategy implements FileSplitStrategy, Clo
                 }
             }
         }
-        return pos;
+        return HEADER_END_NOT_FOUND;
     }
 
     private long findNextDelimiterWithSeek(FSDataInputStream input, long startPos, long fileSize)

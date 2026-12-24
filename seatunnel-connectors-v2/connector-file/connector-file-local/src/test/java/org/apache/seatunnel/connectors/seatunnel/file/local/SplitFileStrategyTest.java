@@ -38,16 +38,22 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.io.TempDir;
 
 import lombok.Getter;
 import lombok.SneakyThrows;
 
 import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import static org.apache.hadoop.fs.CommonConfigurationKeysPublic.FS_DEFAULT_NAME_DEFAULT;
 
@@ -268,6 +274,79 @@ public class SplitFileStrategyTest {
                                 rowIdx + 1, colIdx + 1));
             }
         }
+    }
+
+    /** The header end is not found in these files, so each must be read as one whole file. */
+    @Test
+    public void testReadWholeFileWhenHeaderEndIsNotFound(@TempDir Path tempDir) throws Exception {
+        String rows = "name,id\ntom,1\njerry,2\n";
+        assertCsvReadAsWholeFile(tempDir, rows, "UTF-16", 1L, "1:tom", "2:jerry");
+        assertCsvReadAsWholeFile(
+                tempDir, rows.replace('\n', '\r'), "UTF-8", 1L, "1:tom", "2:jerry");
+        assertCsvReadAsWholeFile(tempDir, "name,id", "UTF-8", 1L);
+        // The second header line is the last line and has no delimiter
+        assertCsvReadAsWholeFile(tempDir, "preamble\nname,id", "UTF-8", 2L);
+    }
+
+    @Test
+    public void testReadLittleEndianUtf16WithHeader(@TempDir Path tempDir) throws Exception {
+        // The byte order mark, not the configured encoding, tells the byte order
+        assertCsvReadAsWholeFile(
+                tempDir, "\uFEFFname,id\nx,1\ny,2\n", "UTF-16LE", "UTF-16", 1L, "1:x", "2:y");
+    }
+
+    private static void assertCsvReadAsWholeFile(
+            Path tempDir, String content, String encoding, long headerLines, String... expected)
+            throws Exception {
+        assertCsvReadAsWholeFile(tempDir, content, encoding, encoding, headerLines, expected);
+    }
+
+    private static void assertCsvReadAsWholeFile(
+            Path tempDir,
+            String content,
+            String fileEncoding,
+            String configuredEncoding,
+            long headerLines,
+            String... expected)
+            throws Exception {
+        String file =
+                Files.write(tempDir.resolve("data.csv"), content.getBytes(fileEncoding)).toString();
+        List<FileSourceSplit> splits;
+        try (AccordingToSplitSizeSplitStrategy strategy =
+                new AccordingToSplitSizeSplitStrategy(
+                        new LocalFileHadoopConf(), "\n", headerLines, configuredEncoding, 5L)) {
+            splits = strategy.split("test.table", file);
+        }
+        Assertions.assertEquals(
+                Collections.singletonList(new FileSourceSplit("test.table", file)), splits);
+
+        Map<String, Object> options = new HashMap<>();
+        options.put(FileBaseSourceOptions.CSV_USE_HEADER_LINE.key(), true);
+        options.put(FileBaseSourceOptions.ENABLE_FILE_SPLIT.key(), true);
+        options.put(FileBaseSourceOptions.ENCODING.key(), configuredEncoding);
+        options.put(FileBaseSourceOptions.SKIP_HEADER_ROW_NUMBER.key(), headerLines - 1);
+        TestCollector collector = new TestCollector();
+        try (CsvReadStrategy reader = new CsvReadStrategy()) {
+            reader.init(new LocalConf(FS_DEFAULT_NAME_DEFAULT));
+            reader.getFileNamesByPath(file);
+            reader.setPluginConfig(ConfigFactory.parseMap(options));
+            reader.setCatalogTable(
+                    CatalogTableUtil.getCatalogTable(
+                            "test",
+                            new SeaTunnelRowType(
+                                    new String[] {"id", "name"},
+                                    new SeaTunnelDataType[] {
+                                        BasicType.INT_TYPE, BasicType.STRING_TYPE
+                                    })));
+            for (FileSourceSplit split : splits) {
+                reader.read(split, collector);
+            }
+        }
+        Assertions.assertEquals(
+                Arrays.asList(expected),
+                collector.getRows().stream()
+                        .map(row -> row.getField(0) + ":" + row.getField(1))
+                        .collect(Collectors.toList()));
     }
 
     private Map<String, Object> getCsvBomOptions() {
