@@ -289,6 +289,13 @@ public class SplitFileStrategyTest {
     }
 
     @Test
+    public void testHeaderOnlyFileWithDelimiterHasNoSplits(@TempDir Path tempDir) throws Exception {
+        String file =
+                Files.write(tempDir.resolve("data.csv"), "name,id\n".getBytes("UTF-8")).toString();
+        Assertions.assertEquals(Collections.emptyList(), splitCsv(file, "UTF-8", 1L));
+    }
+
+    @Test
     public void testReadLittleEndianUtf16WithHeader(@TempDir Path tempDir) throws Exception {
         // The byte order mark, not the configured encoding, tells the byte order
         assertCsvReadAsWholeFile(
@@ -311,19 +318,40 @@ public class SplitFileStrategyTest {
             throws Exception {
         String file =
                 Files.write(tempDir.resolve("data.csv"), content.getBytes(fileEncoding)).toString();
-        List<FileSourceSplit> splits;
+        List<FileSourceSplit> splits = splitCsv(file, configuredEncoding, headerLines);
+        Assertions.assertEquals(1, splits.size());
+        // A split without a byte range is the whole file
+        FileSourceSplit split = splits.get(0);
+        Assertions.assertEquals(0L, split.getStart());
+        Assertions.assertEquals(-1L, split.getLength());
+
+        List<String> rowsWithSplitOff =
+                readCsv(file, split, configuredEncoding, headerLines, false);
+        Assertions.assertEquals(Arrays.asList(expected), rowsWithSplitOff);
+        Assertions.assertEquals(
+                rowsWithSplitOff, readCsv(file, split, configuredEncoding, headerLines, true));
+    }
+
+    private static List<FileSourceSplit> splitCsv(String file, String encoding, long headerLines)
+            throws Exception {
         try (AccordingToSplitSizeSplitStrategy strategy =
                 new AccordingToSplitSizeSplitStrategy(
-                        new LocalFileHadoopConf(), "\n", headerLines, configuredEncoding, 5L)) {
-            splits = strategy.split("test.table", file);
+                        new LocalFileHadoopConf(), "\n", headerLines, encoding, 5L)) {
+            return strategy.split("test.table", file);
         }
-        Assertions.assertEquals(
-                Collections.singletonList(new FileSourceSplit("test.table", file)), splits);
+    }
 
+    private static List<String> readCsv(
+            String file,
+            FileSourceSplit split,
+            String encoding,
+            long headerLines,
+            boolean enableFileSplit)
+            throws Exception {
         Map<String, Object> options = new HashMap<>();
         options.put(FileBaseSourceOptions.CSV_USE_HEADER_LINE.key(), true);
-        options.put(FileBaseSourceOptions.ENABLE_FILE_SPLIT.key(), true);
-        options.put(FileBaseSourceOptions.ENCODING.key(), configuredEncoding);
+        options.put(FileBaseSourceOptions.ENABLE_FILE_SPLIT.key(), enableFileSplit);
+        options.put(FileBaseSourceOptions.ENCODING.key(), encoding);
         options.put(FileBaseSourceOptions.SKIP_HEADER_ROW_NUMBER.key(), headerLines - 1);
         TestCollector collector = new TestCollector();
         try (CsvReadStrategy reader = new CsvReadStrategy()) {
@@ -338,15 +366,11 @@ public class SplitFileStrategyTest {
                                     new SeaTunnelDataType[] {
                                         BasicType.INT_TYPE, BasicType.STRING_TYPE
                                     })));
-            for (FileSourceSplit split : splits) {
-                reader.read(split, collector);
-            }
+            reader.read(split, collector);
         }
-        Assertions.assertEquals(
-                Arrays.asList(expected),
-                collector.getRows().stream()
-                        .map(row -> row.getField(0) + ":" + row.getField(1))
-                        .collect(Collectors.toList()));
+        return collector.getRows().stream()
+                .map(row -> row.getField(0) + ":" + row.getField(1))
+                .collect(Collectors.toList());
     }
 
     private Map<String, Object> getCsvBomOptions() {
