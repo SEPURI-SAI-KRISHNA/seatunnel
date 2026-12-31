@@ -18,11 +18,16 @@
 package org.apache.seatunnel.transform.calcite.adapter;
 
 import org.apache.seatunnel.shade.org.apache.calcite.DataContext;
+import org.apache.seatunnel.shade.org.apache.calcite.adapter.enumerable.EnumerableConvention;
 import org.apache.seatunnel.shade.org.apache.calcite.linq4j.Enumerable;
 import org.apache.seatunnel.shade.org.apache.calcite.linq4j.Linq4j;
+import org.apache.seatunnel.shade.org.apache.calcite.plan.RelOptCluster;
+import org.apache.seatunnel.shade.org.apache.calcite.plan.RelOptTable;
+import org.apache.seatunnel.shade.org.apache.calcite.rel.RelNode;
 import org.apache.seatunnel.shade.org.apache.calcite.rel.type.RelDataType;
 import org.apache.seatunnel.shade.org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.seatunnel.shade.org.apache.calcite.schema.ScannableTable;
+import org.apache.seatunnel.shade.org.apache.calcite.schema.TranslatableTable;
 import org.apache.seatunnel.shade.org.apache.calcite.schema.impl.AbstractTable;
 
 import lombok.Setter;
@@ -34,7 +39,8 @@ import java.util.Collections;
  * #scan(DataContext)} returns an {@link Enumerable} containing only the current row. The row is
  * injected before each SQL execution via {@link #setCurrentRow(Object[])}.
  */
-public class SeaTunnelScannableTable extends AbstractTable implements ScannableTable {
+public class SeaTunnelScannableTable extends AbstractTable
+        implements ScannableTable, TranslatableTable {
 
     private final RelDataType rowType;
 
@@ -47,6 +53,13 @@ public class SeaTunnelScannableTable extends AbstractTable implements ScannableT
     @Override
     public RelDataType getRowType(RelDataTypeFactory typeFactory) {
         return rowType;
+    }
+
+    @Override
+    public RelNode toRel(RelOptTable.ToRelContext context, RelOptTable relOptTable) {
+        RelOptCluster cluster = context.getCluster();
+        return new SeaTunnelTableScan(
+                cluster, cluster.traitSetOf(EnumerableConvention.INSTANCE), relOptTable);
     }
 
     @Override

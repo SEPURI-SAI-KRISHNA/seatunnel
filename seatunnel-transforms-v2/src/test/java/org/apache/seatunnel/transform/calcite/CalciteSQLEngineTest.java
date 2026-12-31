@@ -17,6 +17,7 @@
 
 package org.apache.seatunnel.transform.calcite;
 
+import org.apache.seatunnel.api.table.type.ArrayType;
 import org.apache.seatunnel.api.table.type.BasicType;
 import org.apache.seatunnel.api.table.type.DecimalType;
 import org.apache.seatunnel.api.table.type.LocalTimeType;
@@ -3567,6 +3568,39 @@ class CalciteSQLEngineTest {
                         jsonRowType());
         Assertions.assertEquals("0.35", singleField(engine, new Object[] {FRAUD_JSON}));
         engine.close();
+    }
+
+    @Test
+    void testTableWithArrayOfRowColumn() {
+        SeaTunnelRowType itemType =
+                new SeaTunnelRowType(
+                        new String[] {"sku", "qty"},
+                        new SeaTunnelDataType[] {BasicType.STRING_TYPE, BasicType.INT_TYPE});
+        SeaTunnelRowType rowType =
+                new SeaTunnelRowType(
+                        new String[] {"id", "tags", "items"},
+                        new SeaTunnelDataType[] {
+                            BasicType.INT_TYPE,
+                            ArrayType.STRING_ARRAY_TYPE,
+                            new ArrayType<>(SeaTunnelRow[].class, itemType)
+                        });
+        String[] tags = {"x"};
+        SeaTunnelRow[] items = {new SeaTunnelRow(new Object[] {"a", 2}), null};
+
+        CalciteSQLEngine star = createAndInit("SELECT * FROM t", "t", rowType);
+        Assertions.assertEquals(rowType, star.getOutputRowType());
+        SeaTunnelRow result = exec(star, new Object[] {1, tags, items}).get(0);
+        Assertions.assertEquals(1, result.getField(0));
+        Assertions.assertSame(tags, result.getField(1));
+        Assertions.assertSame(items, result.getField(2));
+        Assertions.assertNull(exec(star, new Object[] {1, tags, null}).get(0).getField(2));
+        star.close();
+
+        CalciteSQLEngine filter =
+                createAndInit("SELECT id + 1 AS next_id FROM t WHERE id > 1", "t", rowType);
+        Assertions.assertEquals(3, singleField(filter, new Object[] {2, tags, items}));
+        Assertions.assertTrue(exec(filter, new Object[] {1, tags, items}).isEmpty());
+        filter.close();
     }
 
     @Test
