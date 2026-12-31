@@ -70,6 +70,7 @@ class TypeConvertUtilTest {
     private static final RawType DECIMAL =
             RawType.PRIMITIVES.get(ProtocolConstants.DataType.DECIMAL);
     private static final RawType TEXT = RawType.PRIMITIVES.get(ProtocolConstants.DataType.VARCHAR);
+    private static final RawType INT = RawType.PRIMITIVES.get(ProtocolConstants.DataType.INT);
 
     @Test
     void readsUuidListAsStrings() {
@@ -186,6 +187,64 @@ class TypeConvertUtilTest {
                         new RawType.RawMap(UUID_TYPE, DECIMAL),
                         TypeCodecs.mapOf(TypeCodecs.UUID, TypeCodecs.DECIMAL),
                         Map.of(ID, new BigDecimal("10.50"))));
+    }
+
+    @Test
+    void readsListAndSetValuesOfAMapAsArrays() {
+        Map<?, ?> lists =
+                (Map<?, ?>)
+                        readCollection(
+                                new RawType.RawMap(TEXT, new RawType.RawList(INT)),
+                                TypeCodecs.mapOf(
+                                        TypeCodecs.TEXT, TypeCodecs.listOf(TypeCodecs.INT)),
+                                Map.of("a", List.of(3, 1, 2), "empty", List.of()));
+        Assertions.assertEquals(2, lists.size());
+        Assertions.assertArrayEquals(new Integer[] {3, 1, 2}, (Integer[]) lists.get("a"));
+        Assertions.assertArrayEquals(new Integer[0], (Integer[]) lists.get("empty"));
+
+        Map<?, ?> uuids =
+                (Map<?, ?>)
+                        readCollection(
+                                new RawType.RawMap(TEXT, new RawType.RawList(UUID_TYPE)),
+                                TypeCodecs.mapOf(
+                                        TypeCodecs.TEXT, TypeCodecs.listOf(TypeCodecs.UUID)),
+                                Map.of("a", List.of(ID)));
+        Assertions.assertArrayEquals(new String[] {ID.toString()}, (String[]) uuids.get("a"));
+
+        Map<?, ?> decimals =
+                (Map<?, ?>)
+                        readCollection(
+                                new RawType.RawMap(TEXT, new RawType.RawSet(DECIMAL)),
+                                TypeCodecs.mapOf(
+                                        TypeCodecs.TEXT, TypeCodecs.setOf(TypeCodecs.DECIMAL)),
+                                Map.of("a", Set.of(new BigDecimal("10.50"))));
+        Assertions.assertArrayEquals(new Double[] {10.5}, (Double[]) decimals.get("a"));
+    }
+
+    @Test
+    void convertsKeysAndValuesOfANestedMap() {
+        Assertions.assertEquals(
+                Map.of("a", Map.of(ID.toString(), 10.5)),
+                readCollection(
+                        new RawType.RawMap(TEXT, new RawType.RawMap(UUID_TYPE, DECIMAL)),
+                        TypeCodecs.mapOf(
+                                TypeCodecs.TEXT,
+                                TypeCodecs.mapOf(TypeCodecs.UUID, TypeCodecs.DECIMAL)),
+                        Map.of("a", Map.of(ID, new BigDecimal("10.50")))));
+
+        Map<?, ?> nested =
+                (Map<?, ?>)
+                        readCollection(
+                                new RawType.RawMap(
+                                        TEXT, new RawType.RawMap(TEXT, new RawType.RawList(INT))),
+                                TypeCodecs.mapOf(
+                                        TypeCodecs.TEXT,
+                                        TypeCodecs.mapOf(
+                                                TypeCodecs.TEXT,
+                                                TypeCodecs.listOf(TypeCodecs.INT))),
+                                Map.of("a", Map.of("b", List.of(1, 2))));
+        Assertions.assertArrayEquals(
+                new Integer[] {1, 2}, (Integer[]) ((Map<?, ?>) nested.get("a")).get("b"));
     }
 
     @Test

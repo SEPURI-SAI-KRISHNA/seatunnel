@@ -413,6 +413,26 @@ public class CassandraIT extends TestSuiteBase implements TestResource {
                 new Byte[] {1, -1}, (Byte[]) ((Map<?, ?>) converted.getField(3)).get("b"));
     }
 
+    @Test
+    public void testNestedCollectionsOnCassandraRow() {
+        session.execute(
+                "CREATE TABLE test.nested_collections (id int PRIMARY KEY, "
+                        + "lists map<text, frozen<list<int>>>, "
+                        + "maps map<text, frozen<map<text, uuid>>>)");
+        session.execute(
+                "INSERT INTO test.nested_collections (id, lists, maps) VALUES (1, {'a': [3, 1]}, "
+                        + "{'b': {'c': 123e4567-e89b-12d3-a456-426614174000}})");
+        Row row =
+                session.execute("SELECT lists, maps FROM test.nested_collections WHERE id = 1")
+                        .one();
+        SeaTunnelRow converted = TypeConvertUtil.buildSeaTunnelRow(row);
+        Assertions.assertArrayEquals(
+                new Integer[] {3, 1}, (Integer[]) ((Map<?, ?>) converted.getField(0)).get("a"));
+        Assertions.assertEquals(
+                Map.of("b", Map.of("c", "123e4567-e89b-12d3-a456-426614174000")),
+                converted.getField(1));
+    }
+
     @TestTemplate
     public void testCassandra(TestContainer container) throws Exception {
         // The job must clear these values: a NULL cell is written as NULL, not left unset

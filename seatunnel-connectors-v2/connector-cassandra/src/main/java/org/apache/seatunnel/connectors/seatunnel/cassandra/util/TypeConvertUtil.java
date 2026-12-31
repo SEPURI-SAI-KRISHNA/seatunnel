@@ -227,12 +227,22 @@ public class TypeConvertUtil {
                 return Instant.class;
             case ProtocolConstants.DataType.BLOB:
                 return ByteBuffer.class;
+            case ProtocolConstants.DataType.LIST:
+                return List.class;
+            case ProtocolConstants.DataType.SET:
+                return Set.class;
             default:
                 return convert(type).getTypeClass();
         }
     }
 
-    private static Object convertCollectionValue(Object value) {
+    private static Object convertCollectionValue(Object value, DataType type, String column) {
+        if (value instanceof Collection) {
+            return convertArray((Collection<?>) value, type, column);
+        }
+        if (value instanceof Map) {
+            return convertMap((Map<?, ?>) value, (DefaultMapType) type, column);
+        }
         if (value instanceof UUID || value instanceof BigInteger) {
             return value.toString();
         }
@@ -253,7 +263,6 @@ public class TypeConvertUtil {
     }
 
     private static Object[] readArray(Row row, int index, DataType type) {
-        Class<?> componentType = convert(type).getTypeClass().getComponentType();
         Collection<?> values;
         if (type instanceof DefaultListType) {
             values =
@@ -264,10 +273,19 @@ public class TypeConvertUtil {
                     row.getSet(
                             index, collectionCodecType(((DefaultSetType) type).getElementType()));
         }
+        return convertArray(values, type, columnName(row, index));
+    }
+
+    private static Object[] convertArray(Collection<?> values, DataType type, String column) {
+        Class<?> componentType = convert(type).getTypeClass().getComponentType();
+        DataType elementType =
+                type instanceof DefaultListType
+                        ? ((DefaultListType) type).getElementType()
+                        : ((DefaultSetType) type).getElementType();
         Object[] result = (Object[]) Array.newInstance(componentType, values.size());
         int position = 0;
         for (Object value : values) {
-            result[position++] = convertCollectionValue(value);
+            result[position++] = convertCollectionValue(value, elementType, column);
         }
         return result;
     }
@@ -276,21 +294,32 @@ public class TypeConvertUtil {
         Class<?> keyType = collectionCodecType(type.getKeyType());
         Class<?> valueType = collectionCodecType(type.getValueType());
         Map<?, ?> values = row.getMap(index, keyType, valueType);
+        // The values of a nested map may still need a conversion.
         if (keyType == convert(type.getKeyType()).getTypeClass()
-                && valueType == convert(type.getValueType()).getTypeClass()) {
+                && valueType == convert(type.getValueType()).getTypeClass()
+                && valueType != Map.class) {
             return values;
         }
+        return convertMap(values, type, columnName(row, index));
+    }
+
+    private static Map<Object, Object> convertMap(
+            Map<?, ?> values, DefaultMapType type, String column) {
         Map<Object, Object> result = new LinkedHashMap<>();
         for (Map.Entry<?, ?> entry : values.entrySet()) {
-            Object key = convertCollectionValue(entry.getKey());
-            if (result.put(key, convertCollectionValue(entry.getValue())) != null) {
+            Object key = convertCollectionValue(entry.getKey(), type.getKeyType(), column);
+            Object value = convertCollectionValue(entry.getValue(), type.getValueType(), column);
+            if (result.put(key, value) != null) {
                 throw new CassandraConnectorException(
                         CommonErrorCodeDeprecated.UNSUPPORTED_DATA_TYPE,
-                        "Duplicate map key after conversion in column "
-                                + row.getColumnDefinitions().get(index).getName());
+                        "Duplicate map key after conversion in column " + column);
             }
         }
         return result;
+    }
+
+    private static String columnName(Row row, int index) {
+        return row.getColumnDefinitions().get(index).getName().toString();
     }
 
     public static BoundStatement reconvertAndInject(

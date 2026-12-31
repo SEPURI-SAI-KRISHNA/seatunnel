@@ -65,6 +65,7 @@ The source converts `uuid`, `timeuuid`, `varint`, `inet` and `decimal` in lists,
 just as it does in scalar columns. For example, `list<uuid>` and `set<inet>` produce `ARRAY<STRING>`,
 `map<text, varint>` produces `MAP<STRING, STRING>`, and `list<decimal>` produces `ARRAY<DOUBLE>`.
 Map keys and values also support `timestamp` and `blob` with the scalar mappings above.
+Map values can be lists, sets or maps, for example `map<text, frozen<list<int>>>`.
 A `NULL` collection stays `NULL`. If two distinct `decimal` map keys round to the same `DOUBLE`,
 the source fails the read to avoid losing an entry.
 
