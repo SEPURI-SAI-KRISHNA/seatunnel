@@ -462,7 +462,11 @@ public class LocalFileIT extends TestSuiteBase {
             throws IOException, InterruptedException {
         TestHelper helper = new TestHelper(container);
         helper.execute("/text/fake_to_local_file_with_checkpoint.conf");
-        helper.execute("/text/local_file_with_checkpoint_to_assert.conf");
+        // Count in the container that wrote the file, the Flink JobManager does not see it
+        Container.ExecResult execResult =
+                baseContainer.execInContainer(
+                        "sh", "-c", "grep -h '' /tmp/seatunnel/text_with_checkpoint/* | wc -l");
+        Assertions.assertEquals("10", execResult.getStdout().trim(), execResult.getStderr());
     }
 
     @TestTemplate
