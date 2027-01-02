@@ -50,6 +50,23 @@ class FlinkSinkOperatorIdTest {
         Assertions.assertEquals(former, operators(new TestSink(pluginName, false), parallelism));
     }
 
+    @ParameterizedTest
+    @CsvSource({"true,1", "true,2", "false,1", "false,2"})
+    void testStreamingTopologyKeepsTheOperatorsOfFlink(boolean localCommitter, int parallelism)
+            throws Exception {
+        TestSink sink = new TestSink("Test", localCommitter);
+        StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
+        env.setParallelism(parallelism);
+        StreamingSinkTopology.sinkTo(
+                env.fromSequence(0, 1).map(value -> new SeaTunnelRow(new Object[] {value})),
+                new FlinkSink<>(sink, Collections.emptyList(), parallelism),
+                "sink",
+                parallelism);
+        List<String> operators = operators(env);
+        Assertions.assertEquals(4, operators.size(), operators.toString());
+        Assertions.assertEquals(operators(sink, parallelism), operators);
+    }
+
     private static List<String> operators(TestSink sink, int parallelism) {
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(parallelism);
@@ -57,6 +74,10 @@ class FlinkSinkOperatorIdTest {
                 .map(value -> new SeaTunnelRow(new Object[] {value}))
                 .sinkTo(new FlinkSink<>(sink, Collections.emptyList(), parallelism))
                 .name("sink");
+        return operators(env);
+    }
+
+    private static List<String> operators(StreamExecutionEnvironment env) {
         List<String> operators = new ArrayList<>();
         for (JobVertex vertex : env.getStreamGraph().getJobGraph().getVertices()) {
             vertex.getOperatorIDs()

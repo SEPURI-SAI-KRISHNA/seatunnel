@@ -43,6 +43,7 @@ import org.apache.seatunnel.api.table.factory.FactoryUtil;
 import org.apache.seatunnel.api.table.factory.TableSinkFactory;
 import org.apache.seatunnel.api.table.type.SeaTunnelRow;
 import org.apache.seatunnel.common.constants.EngineType;
+import org.apache.seatunnel.common.constants.JobMode;
 import org.apache.seatunnel.common.constants.PluginType;
 import org.apache.seatunnel.common.exception.SeaTunnelRuntimeException;
 import org.apache.seatunnel.core.starter.exception.TaskExecuteException;
@@ -51,9 +52,10 @@ import org.apache.seatunnel.plugin.discovery.seatunnel.SeaTunnelSinkPluginDiscov
 import org.apache.seatunnel.translation.flink.schema.SchemaEvolutionStreamUtils;
 import org.apache.seatunnel.translation.flink.schema.SchemaOperator;
 import org.apache.seatunnel.translation.flink.sink.FlinkSink;
+import org.apache.seatunnel.translation.flink.sink.StreamingSinkTopology;
 
+import org.apache.flink.runtime.util.EnvironmentInformation;
 import org.apache.flink.streaming.api.datastream.DataStream;
-import org.apache.flink.streaming.api.datastream.DataStreamSink;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -237,15 +239,15 @@ public class SinkExecuteProcessor
                                     .forward();
                 }
 
-                DataStreamSink<SeaTunnelRow> dataStreamSink =
-                        ds.sinkTo(
-                                        new FlinkSink<>(
-                                                sink,
-                                                stream.getCatalogTables(),
-                                                parallelism,
-                                                dirtyCollector))
-                                .name(String.format("%s-Sink", sink.getPluginName()));
-                dataStreamSink.setParallelism(parallelism);
+                FlinkSink flinkSink =
+                        new FlinkSink<>(
+                                sink, stream.getCatalogTables(), parallelism, dirtyCollector);
+                String sinkName = String.format("%s-Sink", sink.getPluginName());
+                if (needsCommitAtEndOfInput()) {
+                    StreamingSinkTopology.sinkTo(ds, flinkSink, sinkName, parallelism);
+                } else {
+                    ds.sinkTo(flinkSink).name(sinkName).setParallelism(parallelism);
+                }
             } catch (RuntimeException failure) {
                 throw failure;
             } catch (Exception failure) {
@@ -265,6 +267,17 @@ public class SinkExecuteProcessor
         }
         // the sink is the last stream
         return null;
+    }
+
+    /**
+     * Flink 1.13 takes no checkpoint after the input has ended, so its streaming committers need
+     * help with the last commit. This starter also runs on 1.12 and 1.14, and 1.14 has other
+     * committer classes. A batch job with a checkpoint interval runs in the streaming runtime too.
+     */
+    private boolean needsCommitAtEndOfInput() {
+        return EnvironmentInformation.getVersion().startsWith("1.13.")
+                && (flinkRuntimeEnvironment.getJobMode() != JobMode.BATCH
+                        || flinkRuntimeEnvironment.resolveCheckpointInterval(false).orElse(0) > 0);
     }
 
     /**

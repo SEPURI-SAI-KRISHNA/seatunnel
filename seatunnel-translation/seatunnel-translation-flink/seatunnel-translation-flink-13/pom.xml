@@ -60,6 +60,14 @@
             <scope>provided</scope>
         </dependency>
 
+        <!-- runs local jobs in the tests -->
+        <dependency>
+            <groupId>org.apache.flink</groupId>
+            <artifactId>flink-clients_${scala.binary.version}</artifactId>
+            <version>${flink.1.13.6.version}</version>
+            <scope>test</scope>
+        </dependency>
+
     </dependencies>
 
 </project>
