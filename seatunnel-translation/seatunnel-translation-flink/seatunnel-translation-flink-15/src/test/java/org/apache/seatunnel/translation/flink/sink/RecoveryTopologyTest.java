@@ -436,37 +436,156 @@ class RecoveryTopologyTest {
         }
     }
 
+    /**
+     * A sink without a local committer sends its committables on at once, so that the last ones
+     * reach the global committer before the end of its input. Those of the end of input get the id
+     * of the next checkpoint.
+     */
+    @Test
+    void testCommittablesAreForwardedBeforeTheirCheckpointCompletes() throws Exception {
+        try (OneInputStreamOperatorTestHarness<
+                        CommittableMessage<CommitWrapper<String>>,
+                        CommittableMessage<CommitWrapper<String>>>
+                harness = openForwardingHarness(null)) {
+            receive(harness, "first", 1L, 0, 1);
+            harness.snapshot(1L, 1L);
+            receive(harness, "end", Long.MAX_VALUE, 0, 1);
+            Assertions.assertEquals(Arrays.asList("1:first", "2:end"), forwarded(harness));
+
+            harness.endInput();
+            harness.snapshot(2L, 2L);
+            harness.notifyOfCompletedCheckpoint(2L);
+            Assertions.assertEquals(Arrays.asList("1:first", "2:end"), forwarded(harness));
+        }
+    }
+
+    @Test
+    void testEndOfInputAfterRestoreDoesNotReuseACheckpointId() throws Exception {
+        OperatorSubtaskState snapshot;
+        try (OneInputStreamOperatorTestHarness<
+                        CommittableMessage<CommitWrapper<String>>,
+                        CommittableMessage<CommitWrapper<String>>>
+                harness = openForwardingHarness(null)) {
+            receive(harness, "end", Long.MAX_VALUE, 0, 1);
+            harness.endInput();
+            snapshot = harness.snapshot(0L, 0L);
+            Assertions.assertEquals(Collections.singletonList("0:end"), forwarded(harness));
+        }
+        try (OneInputStreamOperatorTestHarness<
+                        CommittableMessage<CommitWrapper<String>>,
+                        CommittableMessage<CommitWrapper<String>>>
+                restored = openForwardingHarness(snapshot)) {
+            receive(restored, "end again", Long.MAX_VALUE, 0, 1);
+            Assertions.assertEquals(Collections.singletonList("1:end again"), forwarded(restored));
+        }
+    }
+
+    /** Before this operator forwarded committables, a savepoint held them in Flink's committer. */
+    @Test
+    void testCommittablesOfAnOlderSavepointAreForwarded() throws Exception {
+        OneInputStreamOperatorFactory<
+                        CommittableMessage<CommitWrapper<String>>,
+                        CommittableMessage<CommitWrapper<String>>>
+                older =
+                        new CommitterOperatorFactory<>(
+                                (TwoPhaseCommittingSink<?, CommitWrapper<String>>)
+                                        aggregateOnlySink(),
+                                false,
+                                true);
+        OperatorSubtaskState savepoint;
+        try (OneInputStreamOperatorTestHarness<
+                        CommittableMessage<CommitWrapper<String>>,
+                        CommittableMessage<CommitWrapper<String>>>
+                harness = openCommitterHarness(older, null)) {
+            receive(harness, "older", 1L, 0, 1);
+            receive(harness, "older end", Long.MAX_VALUE, 0, 1);
+            savepoint = harness.snapshot(1L, 1L);
+            Assertions.assertEquals(Collections.emptyList(), forwarded(harness));
+        }
+        try (OneInputStreamOperatorTestHarness<
+                        CommittableMessage<CommitWrapper<String>>,
+                        CommittableMessage<CommitWrapper<String>>>
+                restored = openForwardingHarness(savepoint)) {
+            restored.endInput();
+            Assertions.assertEquals(
+                    Arrays.asList("1:older", Long.MAX_VALUE + ":older end"), forwarded(restored));
+        }
+    }
+
+    private static Sink<SeaTunnelRow> aggregateOnlySink() {
+        return RecoveryAwareSink.wrap(
+                new FlinkSink<>(new RecordingSink(false, true), Collections.emptyList(), 1));
+    }
+
+    private OneInputStreamOperatorTestHarness<
+                    CommittableMessage<CommitWrapper<String>>,
+                    CommittableMessage<CommitWrapper<String>>>
+            openForwardingHarness(OperatorSubtaskState snapshot) throws Exception {
+        return openCommitterHarness(
+                committerFactory(aggregateOnlySink(), ForwardingCommittableOperatorFactory.class),
+                snapshot);
+    }
+
+    private static List<String> forwarded(
+            OneInputStreamOperatorTestHarness<?, CommittableMessage<CommitWrapper<String>>>
+                    harness) {
+        return harness.extractOutputValues().stream()
+                .filter(message -> message instanceof CommittableWithLineage)
+                .map(
+                        message ->
+                                message.getCheckpointId().getAsLong()
+                                        + ":"
+                                        + ((CommittableWithLineage<CommitWrapper<String>>) message)
+                                                .getCommittable()
+                                                .getCommit())
+                .collect(Collectors.toList());
+    }
+
     private OneInputStreamOperatorTestHarness<
                     CommittableMessage<CommitWrapper<String>>,
                     CommittableMessage<CommitWrapper<String>>>
             openCommitterHarness(String pluginName, OperatorSubtaskState snapshot)
                     throws Exception {
-        StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
-        env.fromElements(new SeaTunnelRow(new Object[] {"value"}))
-                .sinkTo(
+        return openCommitterHarness(
+                committerFactory(
                         RecoveryAwareSink.wrap(
                                 new FlinkSink<>(
                                         new RecordingSink(pluginName, false, true),
                                         Collections.emptyList(),
-                                        1)));
-        OneInputStreamOperatorFactory<
+                                        1)),
+                        CommitterOperatorFactory.class),
+                snapshot);
+    }
+
+    private static OneInputStreamOperatorFactory<
+                    CommittableMessage<CommitWrapper<String>>,
+                    CommittableMessage<CommitWrapper<String>>>
+            committerFactory(Sink<SeaTunnelRow> sink, Class<?> factoryClass) {
+        StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
+        env.fromElements(new SeaTunnelRow(new Object[] {"value"})).sinkTo(sink);
+        return (OneInputStreamOperatorFactory<
                         CommittableMessage<CommitWrapper<String>>,
-                        CommittableMessage<CommitWrapper<String>>>
-                factory =
-                        (OneInputStreamOperatorFactory<
-                                        CommittableMessage<CommitWrapper<String>>,
-                                        CommittableMessage<CommitWrapper<String>>>)
-                                env.getStreamGraph().getStreamNodes().stream()
-                                        .filter(
-                                                node ->
-                                                        node.getOperatorFactory()
-                                                                instanceof CommitterOperatorFactory)
-                                        .findFirst()
-                                        .orElseThrow(
-                                                () ->
-                                                        new AssertionError(
-                                                                "No committer operator in the sink topology"))
-                                        .getOperatorFactory();
+                        CommittableMessage<CommitWrapper<String>>>)
+                env.getStreamGraph().getStreamNodes().stream()
+                        .filter(node -> factoryClass.isInstance(node.getOperatorFactory()))
+                        .findFirst()
+                        .orElseThrow(
+                                () ->
+                                        new AssertionError(
+                                                "No committer operator in the sink topology"))
+                        .getOperatorFactory();
+    }
+
+    private OneInputStreamOperatorTestHarness<
+                    CommittableMessage<CommitWrapper<String>>,
+                    CommittableMessage<CommitWrapper<String>>>
+            openCommitterHarness(
+                    OneInputStreamOperatorFactory<
+                                    CommittableMessage<CommitWrapper<String>>,
+                                    CommittableMessage<CommitWrapper<String>>>
+                            factory,
+                    OperatorSubtaskState snapshot)
+                    throws Exception {
         // Clone the factory as Flink does when shipping an operator to its task.
         factory = InstantiationUtil.clone(factory, getClass().getClassLoader());
         OneInputStreamOperatorTestHarness<

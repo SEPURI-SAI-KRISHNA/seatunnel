@@ -452,6 +452,19 @@ public class LocalFileIT extends TestSuiteBase {
         helper.execute("/text/local_file_null_format_assert.conf");
     }
 
+    /** The rows written after the last periodic checkpoint must be committed too. */
+    @TestTemplate
+    @DisabledOnContainer(
+            value = {TestContainerId.FLINK_1_13},
+            type = {},
+            disabledReason = "Flink 1.13 takes no checkpoint after the input has ended")
+    public void testLocalFileBatchWithCheckpoint(TestContainer container)
+            throws IOException, InterruptedException {
+        TestHelper helper = new TestHelper(container);
+        helper.execute("/text/fake_to_local_file_with_checkpoint.conf");
+        helper.execute("/text/local_file_with_checkpoint_to_assert.conf");
+    }
+
     @TestTemplate
     public void testLocalFileNullPartitionValue(TestContainer container)
             throws IOException, InterruptedException {

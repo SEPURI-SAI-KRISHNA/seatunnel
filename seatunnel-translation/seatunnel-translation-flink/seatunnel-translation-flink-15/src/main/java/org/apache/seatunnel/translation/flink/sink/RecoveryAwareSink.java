@@ -18,6 +18,7 @@
 package org.apache.seatunnel.translation.flink.sink;
 
 import org.apache.flink.api.common.eventtime.Watermark;
+import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.connector.sink2.Committer;
 import org.apache.flink.api.connector.sink2.Sink;
 import org.apache.flink.api.connector.sink2.SinkWriter;
@@ -26,7 +27,10 @@ import org.apache.flink.api.connector.sink2.TwoPhaseCommittingSink;
 import org.apache.flink.core.io.SimpleVersionedSerializer;
 import org.apache.flink.streaming.api.connector.sink2.CommittableMessage;
 import org.apache.flink.streaming.api.connector.sink2.WithPostCommitTopology;
+import org.apache.flink.streaming.api.connector.sink2.WithPreCommitTopology;
 import org.apache.flink.streaming.api.datastream.DataStream;
+import org.apache.flink.streaming.api.datastream.SingleOutputStreamOperator;
+import org.apache.flink.streaming.api.operators.OneInputStreamOperatorFactory;
 import org.apache.flink.streaming.api.transformations.SinkV1Adapter;
 
 import java.io.IOException;
@@ -88,7 +92,8 @@ public final class RecoveryAwareSink<InputT, CommT, StateT>
     }
 
     private static final class CommittingRecoveryAwareSink<I, C>
-            implements WithPostCommitTopology<I, CommitWrapper<C>> {
+            implements WithPreCommitTopology<I, CommitWrapper<C>>,
+                    WithPostCommitTopology<I, CommitWrapper<C>> {
         private final WithPostCommitTopology<I, CommitWrapper<C>> delegate;
 
         private CommittingRecoveryAwareSink(WithPostCommitTopology<I, CommitWrapper<C>> delegate) {
@@ -111,9 +116,40 @@ public final class RecoveryAwareSink<InputT, CommT, StateT>
             return delegate.getCommittableSerializer();
         }
 
+        /** Adds no operator, so the operator ids stay the same. */
+        @Override
+        public DataStream<CommittableMessage<CommitWrapper<C>>> addPreCommitTopology(
+                DataStream<CommittableMessage<CommitWrapper<C>>> stream) {
+            return new ForwardingDataStream<>(stream);
+        }
+
         @Override
         public void addPostCommitTopology(DataStream<CommittableMessage<CommitWrapper<C>>> stream) {
             delegate.addPostCommitTopology(new RecoveryDataStream<>(stream));
+        }
+    }
+
+    /** Wraps the committer operator that Flink adds to this stream. */
+    private static final class ForwardingDataStream<T> extends DataStream<CommittableMessage<T>> {
+        private ForwardingDataStream(DataStream<CommittableMessage<T>> stream) {
+            super(stream.getExecutionEnvironment(), stream.getTransformation());
+        }
+
+        @Override
+        public <R> SingleOutputStreamOperator<R> transform(
+                String name,
+                TypeInformation<R> type,
+                OneInputStreamOperatorFactory<CommittableMessage<T>, R> factory) {
+            // The committer operator emits what it receives, so R is CommittableMessage<T>.
+            OneInputStreamOperatorFactory<?, ?> forwarding =
+                    new ForwardingCommittableOperatorFactory<>(
+                            (OneInputStreamOperatorFactory<
+                                            CommittableMessage<T>, CommittableMessage<T>>)
+                                    factory);
+            return super.transform(
+                    name,
+                    type,
+                    (OneInputStreamOperatorFactory<CommittableMessage<T>, R>) forwarding);
         }
     }
 

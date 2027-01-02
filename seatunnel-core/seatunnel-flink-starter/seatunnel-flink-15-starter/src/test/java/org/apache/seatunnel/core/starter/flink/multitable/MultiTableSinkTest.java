@@ -20,15 +20,18 @@ package org.apache.seatunnel.core.starter.flink.multitable;
 import org.apache.seatunnel.core.starter.SeaTunnel;
 import org.apache.seatunnel.core.starter.exception.CommandException;
 import org.apache.seatunnel.core.starter.flink.args.FlinkCommandArgs;
+import org.apache.seatunnel.core.starter.flink.execution.FlinkRuntimeEnvironment;
 import org.apache.seatunnel.e2e.sink.inmemory.InMemoryAggregatedCommitter;
 import org.apache.seatunnel.e2e.sink.inmemory.InMemorySinkWriter;
 import org.apache.seatunnel.e2e.source.inmemory.InMemorySourceSplitEnumerator;
 
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 
 import java.io.FileNotFoundException;
+import java.lang.reflect.Field;
 import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.file.Paths;
@@ -38,6 +41,18 @@ import java.util.List;
 
 @Order(1)
 public class MultiTableSinkTest {
+
+    @BeforeEach
+    void resetStaticState() throws ReflectiveOperationException {
+        // The starter runs one job per JVM, so a second job would reuse the first one's settings.
+        Field instance = FlinkRuntimeEnvironment.class.getDeclaredField("INSTANCE");
+        instance.setAccessible(true);
+        instance.set(null, null);
+        InMemorySinkWriter.getEvents().clear();
+        InMemorySinkWriter.getResourceManagers().clear();
+        InMemoryAggregatedCommitter.getEvents().clear();
+        InMemoryAggregatedCommitter.getResourceManagers().clear();
+    }
 
     @Test
     public void testMultiTableSink()
@@ -78,6 +93,25 @@ public class MultiTableSinkTest {
         Assertions.assertIterableEquals(
                 Arrays.asList("registerReader_0", "run"),
                 InMemorySourceSplitEnumerator.getMethodInvoked());
+    }
+
+    /**
+     * With a checkpoint interval the batch job runs in Flink's streaming runtime. Its input ends
+     * before the first checkpoint completes, so its rows are only in the last commit.
+     */
+    @Test
+    public void testBatchJobWithCheckpointCommitsItsLastRows()
+            throws FileNotFoundException, URISyntaxException, CommandException {
+        FlinkCommandArgs flinkCommandArgs = new FlinkCommandArgs();
+        flinkCommandArgs.setConfigFile(
+                getTestConfigFile("/config/fake_to_inmemory_with_checkpoint.conf"));
+        flinkCommandArgs.setCheckConfig(false);
+        flinkCommandArgs.setVariables(null);
+        InMemoryAggregatedCommitter.getCommitEvents().clear();
+        SeaTunnel.run(flinkCommandArgs.buildCommand());
+        Assertions.assertFalse(
+                InMemoryAggregatedCommitter.getCommitEvents().isEmpty(),
+                "The job finished without a commit");
     }
 
     public static String getTestConfigFile(String configFile)
